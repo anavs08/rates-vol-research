@@ -15,3 +15,8 @@ outputs/benchmark_analysis.json
 *.key
 .DS_Store
 .ipynb_checkpoints/
+
+# Private working notes and feasibility results
+private/
+RESEARCH_LOG*.md
+PHASE0_REPORT.md

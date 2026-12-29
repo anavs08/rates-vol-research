@@ -9,7 +9,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from acquire import days, target, validate
-from audit import REQUIRED, audit, rows, execution_date, report_date_from_name
+from audit import REQUIRED, audit, rows, execution_date, report_date_from_name, unmapped_product_groups
 
 DAY=date(2026,12,7)
 
@@ -98,5 +98,26 @@ class Phase0(unittest.TestCase):
         _,_,_,coverage=audit(rs,{DAY,day2})
         self.assertEqual(sum(r['candidate_messages'] for r in coverage),8)
         self.assertFalse(any(r['count_gate_pass'] for r in coverage))
+
+    def test_unmapped_product_discovery(self):
+        rs=[trade(1,product_name='',upi_fisn='NA/O Call Epn USD',unique_product_identifier='TEST-UPI'),
+            trade(2,product_name='',upi_fisn='NA/O Call Epn USD',maturity_date_of_the_underlier=''),
+            trade(3,product_name='',upi_fisn='NA/O Call Epn USD',notional_currency_leg_1='EUR'),
+            trade(4,product_name='',upi_fisn='NA/O Call Epn USD',unique_product_identifier='TEST-UPI',
+                  execution_timestamp='2026-12-08T15:00:00Z')]
+        c,_,_,_=audit(rs,{DAY})
+        self.assertEqual(c['unmapped_option_like_messages'],1)
+        self.assertEqual(c.get('screen_candidates',0),0)
+        self.assertEqual(c['not_identified_as_swaption'],3)
+        groups=unmapped_product_groups(rs,{DAY})
+        self.assertEqual(len(groups),1)
+        self.assertEqual(groups[0]['classification']['unique_product_identifier'],'TEST-UPI')
+        self.assertEqual(groups[0]['messages'],1)
+
+    def test_cms_reference_rate_is_excluded(self):
+        c,_,_,_=audit([trade(1,upi_underlier_name='USD-SOFR ICE Swap Rate'),
+                        trade(2,product_name='CMS Swaption')],{DAY})
+        self.assertEqual(c['non_vanilla_underlier_candidate'],2)
+        self.assertEqual(c.get('screen_candidates',0),0)
 
 if __name__=='__main__':unittest.main()

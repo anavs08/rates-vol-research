@@ -9,7 +9,7 @@ Research question: can sparse, asynchronous public USD SOFR swaption transaction
 - Public data sources and archive naming identified; archive downloads failed in the local research environment.
 - Actual raw-data audit: **blocked**, zero reports retrieved; usable trade counts remain unknown.
 - Initial acquisition and screening utilities and synthetic tests are prepared. No empirical implied-volatility inversion, SABR calibration or trading result is claimed.
-- See [research log](docs/RESEARCH_LOG.md) for methodology, decisions and limitations and [AGENTS.md](AGENTS.md) for the four research review roles.
+- Four review roles are defined in [AGENTS.md](AGENTS.md). Detailed learning notes and working results are kept privately, outside the public repository.
 
 ## Reproduce
 
@@ -24,13 +24,12 @@ On a network-enabled machine, after reviewing source terms and confirming permit
 
 ```bash
 python -m pip install -r requirements.txt
-python src/acquire.py --source mirror --confirm-permitted-use
-python src/audit.py
+python src/run_phase0.py --source mirror --confirm-permitted-use
 ```
 
 Alternatively, obtain the official dated rates ZIPs from the [DTCC dashboard](https://pddata.dtcc.com/ppd/cftcdashboard) (CFTC → Cumulative Reports → Rates) to `data/raw/`. Keep one source per report date. The default sample is December 7–11, 2026 UTC; use `--start` and `--end` to change it. The weekday helper is not a holiday calendar.
 
-The acquisition manifest records URLs, success/failure, byte counts and SHA-256 hashes. The audit writes local coverage statistics. The screen requires validation against actual reporting encodings, lifecycle events, contract conventions and curves before pricing.
+For manually obtained reports, run `python src/run_phase0.py --skip-download`. The runner keeps its Markdown report, acquisition manifest, coverage statistics and logs in the ignored `outputs/local/` directory. The audit flags unmapped option-like product groups for manual review rather than guessing classifications. A screen pass is not a priced trade. Validate real reporting encodings, lifecycle events, contract conventions and curves before pricing. CI runs synthetic tests only; do not run market-data acquisition or publish its outputs through public Actions.
 
 ## Research roadmap
 
@@ -44,4 +43,4 @@ The acquisition manifest records URLs, success/failure, byte counts and SHA-256 
 
 This public repository excludes raw market data, personal documents, credentials and the locally transcribed third-party benchmark table. Freely accessible data is not necessarily openly licensed. No software license has been selected by the owner yet; publication does not imply a redistribution license for third-party data.
 
-The project is research, not a production trading system. Record actual results, assumptions and design changes in the research log.
+The project is research, not a production trading system. Keep detailed research notes and derived data privately; publish only appropriately licensed and validated research outputs.

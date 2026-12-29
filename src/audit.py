@@ -117,6 +117,35 @@ def is_swaption(r):
     return bool(re.search(r'\bSWAPTION\b|\bSWAP\s+OPTION\b|\bSWAPTION[S]\b', describes(r)))
 
 
+def is_unmapped_option_candidate(r):
+    """Discover potentially missed options, not a positive swaption classification.
+
+    Some public records carry only abbreviated UPI labels. Require a USD SOFR
+    rates option with an apparent underlying maturity after exercise, but do not
+    infer a vanilla swaption solely from these fields.
+    """
+    if is_swaption(r):
+        return False
+    if upper(r, 'asset_class') not in ('IR', 'RATES', 'INTEREST RATE', 'INTERESTRATE'):
+        return False
+    if upper(r, 'notional_currency_leg_1') != 'USD' or 'SOFR' not in describes(r):
+        return False
+    exercise = parse_date(value(r, 'first_exercise_date')) or parse_date(value(r, 'expiration_date'))
+    maturity = parse_date(value(r, 'maturity_date_of_the_underlier'))
+    return bool(exercise and maturity and maturity > exercise and
+                (value(r, 'option_type') or value(r, 'option_style') or value(r, 'strike_price')))
+
+
+def unmapped_product_groups(records, selected_days):
+    """Private discovery profile; no transaction identifiers or prices are exported."""
+    keys = ('unique_product_identifier', 'product_name', 'upi_fisn', 'upi_underlier_name')
+    groups = Counter(tuple(value(r, key) for key in keys) for r in records
+                     if execution_date(value(r, 'execution_timestamp')) in selected_days
+                     and is_unmapped_option_candidate(r))
+    return [{'classification': dict(zip(keys, group)), 'messages': n}
+            for group, n in groups.most_common(50)]
+
+
 def bucket(n, grid, tolerance):
     label, distance = min(((k, abs(v-n)) for k, v in grid.items()), key=lambda z: z[1])
     return label if distance <= tolerance else None
@@ -130,7 +159,10 @@ def audit(records, selected_days):
     for r in records:
         counts['all_messages'] += 1
         if not is_swaption(r):
-            counts['not_identified_as_swaption'] += 1
+            if execution_date(value(r, 'execution_timestamp')) in selected_days and is_unmapped_option_candidate(r):
+                counts['unmapped_option_like_messages'] += 1
+            else:
+                counts['not_identified_as_swaption'] += 1
             continue
         counts['identified_swaption_messages'] += 1
         products[upper(r, 'product_name') or '(missing)'] += 1
@@ -153,7 +185,7 @@ def audit(records, selected_days):
             reject('not_usd'); continue
         if 'SOFR' not in describes(r):
             reject('sofr_not_identified'); continue
-        if re.search(r'TERM[\s_-]*SOFR|\bBASIS\b|CROSS[\s_-]*CURRENCY', describes(r)):
+        if re.search(r'TERM[\s_-]*SOFR|\bBASIS\b|CROSS[\s_-]*CURRENCY|\bCMS\b|SOFR[\s_-]*ICE[\s_-]*SWAP[\s_-]*RATE', describes(r)):
             reject('non_vanilla_underlier_candidate'); continue
         if upper(r, 'option_style') not in ('EURO', 'EUROPEAN'):
             reject('not_explicit_european'); continue
@@ -257,7 +289,8 @@ def main():
         else:
             counts, missing, products, coverage = audit(records, selected)
             result.update(status='screen_complete', counts=counts, blank_fields_in_identified_swaption_messages=missing,
-                          product_names=products, count_gate_cells=sum(r['count_gate_pass'] for r in coverage),
+                          product_names=products, unmapped_option_like_product_groups=unmapped_product_groups(records, selected),
+                          count_gate_cells=sum(r['count_gate_pass'] for r in coverage),
                           reason='Count screen only; coverage, product mapping, lifecycle, units and curve checks remain.')
             write_csv(coverage_path, coverage)
     out.write_text(json.dumps(result, indent=2)+'\n')
