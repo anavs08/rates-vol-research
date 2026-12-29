@@ -44,3 +44,17 @@ For manually obtained reports, run `python src/run_phase0.py --skip-download`. T
 This public repository excludes raw market data, personal documents, credentials and the locally transcribed third-party benchmark table. Freely accessible data is not necessarily openly licensed. No software license has been selected by the owner yet; publication does not imply a redistribution license for third-party data.
 
 The project is research, not a production trading system. Keep detailed research notes and derived data privately; publish only appropriately licensed and validated research outputs.
+
+## Phase 1: reference-data and lifecycle diagnostics
+
+On a local machine with the previously acquired reports:
+
+```bash
+python src/phase1.py
+```
+
+This creates an ignored, blank review template at private/upi_review.csv and an ignored, prioritized UPI lookup queue under outputs/local/phase1/. Review each relevant option UPI and its underlying instrument via the [DSB registered-user service](https://www.anna-dsb.com/upi-/), under its terms. The crosswalk uses our local normalized fields, not the DSB native export schema. Use SWAPTION, FIXED_FLOAT_OIS, USD-SOFR-OIS, USD, PHYS, EURO and CALL or PUTO only when the option and underlier evidence explicitly support those canonical values. Preserve the source/evidence for both records and review date. Mark other reviewed products with their actual product classification; do not guess missing attributes.
+
+Rerun the command after completing the local review template. Include later dated reports with --reports-through to examine subsequently disseminated lifecycle events. The diagnostic separates original trades, conservative retrospective correction snapshots and quarantined histories; it is not a live position ledger. See [CFTC Technical Specification v3.2, Appendix A and lifecycle examples](https://www.cftc.gov/media/8261/Part43_45TechnicalSpecification03012023CLEAN/download).
+
+The exact-contract screen groups by UTC execution day, exact exercise and underlying maturity, reviewed option and underlying UPI and option type. These groups are only candidates for further convention review; no curve, forward, premium timing, same-schedule or calibration validation is implied. Do not publish mapping records, raw data or private outputs. The current implementation is a small-sample in-memory diagnostic, not a validated 60-session ingestion system.
