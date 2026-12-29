@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+data/raw/*
+!data/raw/.gitkeep
+data/benchmark/*
+!data/benchmark/README.md
+outputs/local/
+outputs/benchmark_analysis.json
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+.DS_Store
+.ipynb_checkpoints/

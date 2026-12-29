@@ -1,0 +1,2 @@
+# Only required for reading Parquet mirror files; ZIP/CSV use Python stdlib.
+pyarrow>=15,<25
