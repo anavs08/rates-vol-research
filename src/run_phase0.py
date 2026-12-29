@@ -52,6 +52,26 @@ def private_report(audit, acquisition, start, end, coverage):
             lines.append('| ' + ' | '.join(markdown_cell(row[k]) for k in ('execution_date_utc','expiry','tail','candidate_messages','distinct_absolute_strikes')) + ' |')
     if not audit['count_gate_cells']:
         lines.append('| — | — | — | — | — |')
+    if 'ois_proxy' in audit:
+        proxy = audit['ois_proxy']
+        lines += ['', '## Separate USD OIS label diagnostic', '', proxy['scope'], '',
+                  'These counts never enter the strict screen. A broad bucket can mix contracts. '
+                  'The exact-date check groups by both exercise and underlying maturity within each cell.', '',
+                  '| Cumulative screen | Messages |', '|---|---:|']
+        for key, n in proxy['funnel'].items():
+            lines.append(f"| {key.replace('_', ' ')} | {n} |")
+        lines += ['', f"Proxy cells meeting the count threshold: {proxy['proxy_count_gate_cells']}. "
+                  f"Exact-date groups meeting it: {proxy['exact_date_gate_groups']}.", '',
+                  'Occupied proxy cells only. See audit.json for field gaps, daily counts and exact dates.', '',
+                  '| UTC date | Expiry | Tail | Messages | Strikes | Span (bp) | Exact-date groups |',
+                  '|---|---|---|---:|---:|---:|---:|']
+        for cell in proxy['coverage']:
+            if cell['candidate_messages']:
+                lines.append(f"| {cell['execution_date_utc']} | {cell['expiry']} | {cell['tail']} | "
+                             f"{cell['candidate_messages']} | {cell['distinct_absolute_strikes']} | "
+                             f"{cell['strike_span_bp']} | {len(cell['exact_dates'])} |")
+        if not proxy['funnel']['target_grid']:
+            lines.append('| — | — | — | — | — | — | — |')
     lines += ['', '## Next review', '',
               'Review unmapped product groups and missing fields in audit.json. Resolve instrument classifications, '
               'lifecycle messages and premium conventions before building forwards/annuities. The screening is not empirical pricing.', '']

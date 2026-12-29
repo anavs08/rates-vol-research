@@ -96,7 +96,7 @@ def rows(path):
         for r in reader:
             if None in r or any(v is None for v in r.values()):
                 raise ValueError('Malformed CSV row: wrong number of fields')
-            records.append({normalize(k): v for k, v in r.items()})
+            records.append(dict(zip(names, r.values())))
         return names, records
     if path.suffix.lower() == '.zip':
         with zipfile.ZipFile(path) as z:
@@ -151,9 +151,135 @@ def bucket(n, grid, tolerance):
     return label if distance <= tolerance else None
 
 
-def audit(records, selected_days):
+def lifecycle_index(records):
     ids = Counter(value(r, 'dissemination_identifier') for r in records)
     linked = {value(r, 'original_dissemination_identifier') for r in records} - {'', '0'}
+    return ids, linked
+
+
+def standalone_id(r, ids, linked):
+    ident = value(r, 'dissemination_identifier')
+    return bool(ident and ids[ident] == 1 and ident not in linked
+                and value(r, 'original_dissemination_identifier') in ('', '0'))
+
+
+def strike_stats(values):
+    distinct = len(set(values))
+    return {'candidate_messages': len(values), 'distinct_absolute_strikes': distinct,
+            'strike_span_bp': float((max(values)-min(values))*10000) if values else None,
+            'count_gate_pass': len(values) >= 8 and distinct >= 5}
+
+
+def proxy_cell(key, observations):
+    day, expiry, tail = key
+    by_dates = defaultdict(list)
+    by_upi = defaultdict(set)
+    times = []
+    for exercise, maturity, strike, stamp, upi in observations:
+        by_dates[exercise, maturity].append(strike)
+        if upi:
+            by_upi[upi].add(strike)
+        times.append(stamp)
+    exact = [dict(exercise=ex.isoformat(), maturity=mat.isoformat(), **strike_stats(strikes))
+             for (ex, mat), strikes in sorted(by_dates.items())]
+    return dict(execution_date_utc=day.isoformat(), expiry=expiry, tail=tail,
+                **strike_stats([o[2] for o in observations]), exact_dates=exact,
+                distinct_upis=len(by_upi), max_strikes_per_upi=max(map(len, by_upi.values()), default=0),
+                elapsed_seconds=(max(times)-min(times)).total_seconds() if times else None)
+
+
+def ois_diagnostics(records, selected_days):
+    """Measure observability only. Generic OIS labels cannot establish SOFR or delivery.
+
+    Counts are cumulative within the funnel. All lifecycle links are checked
+    across the full input, including actions outside the execution window.
+    """
+    ids, linked = lifecycle_index(records)
+    cells = defaultdict(list)
+    daily = {day: Counter() for day in sorted(selected_days)}
+    blanks = Counter()
+    fields = ('product_name', 'option_type', 'option_style', 'delivery_type',
+              'maturity_date_of_the_underlier', 'unique_product_identifier')
+    steps = ('ois_labels', 'new_trade', 'standalone_usd', 'call_or_put', 'non_package',
+             'standard_terms', 'positive_uncapped', 'positive_usd_premium',
+             'strike_and_dates', 'target_grid')
+    for r in records:
+        label = upper(r, 'upi_fisn')
+        if label not in ('NA/O CALL EPN OIS USD', 'NA/O P EPN OIS USD', 'NA/O OPT EPN OIS USD'):
+            continue
+        if upper(r, 'upi_underlier_name') != 'NA/SWAP OIS USD' or upper(r, 'notional_currency_leg_1') != 'USD':
+            continue
+        day = execution_date(value(r, 'execution_timestamp'))
+        if day not in daily or upper(r, 'asset_class') not in ('IR', 'RATES', 'INTEREST RATE', 'INTERESTRATE'):
+            continue
+        c = daily[day]
+        c['ois_labels'] += 1
+        if upper(r, 'action_type') != 'NEWT' or upper(r, 'event_type') != 'TRAD':
+            continue
+        c['new_trade'] += 1
+        blanks.update(k for k in fields if not value(r, k))
+        if not standalone_id(r, ids, linked) or upper(r, 'notional_currency_leg_2') not in ('', 'USD'):
+            continue
+        c['standalone_usd'] += 1
+        if label == 'NA/O OPT EPN OIS USD':
+            continue
+        c['call_or_put'] += 1
+        if flag(value(r, 'package_indicator')) is not False:
+            continue
+        c['non_package'] += 1
+        if flag(value(r, 'non_standardized_term_indicator')) is not False:
+            continue
+        c['standard_terms'] += 1
+        raw = value(r, 'notional_amount_leg_1')
+        n = number(raw)
+        if '+' in raw or flag(value(r, 'notional_amount_leg_1_capped')) is True or n is None or n <= 0:
+            continue
+        c['positive_uncapped'] += 1
+        premium = number(value(r, 'option_premium_amount'))
+        if premium is None or premium <= 0 or upper(r, 'option_premium_currency') != 'USD':
+            continue
+        c['positive_usd_premium'] += 1
+        strike = screened_strike(r)
+        dates = screened_dates(r, day)
+        if strike is None or dates is None:
+            continue
+        c['strike_and_dates'] += 1
+        exercise, maturity = dates
+        expiry = bucket((exercise-day).days, EXPIRIES, 14)
+        tail = bucket((maturity-exercise).days, TAILS, 30)
+        if expiry and tail:
+            c['target_grid'] += 1
+            stamp = datetime.fromisoformat(value(r, 'execution_timestamp').replace('Z', '+00:00'))
+            cells[day, expiry, tail].append((exercise, maturity, strike, stamp, value(r, 'unique_product_identifier')))
+    coverage = [proxy_cell((day, e, t), cells[day, e, t]) for day in daily for e in EXPIRIES for t in TAILS]
+    return {'scope': 'Unverified OIS labels only. No SOFR or settlement inference.',
+            'funnel': {k: sum(c[k] for c in daily.values()) for k in steps},
+            'daily': {d.isoformat(): {k: c[k] for k in steps} for d, c in daily.items()},
+            'blank_fields_in_new_trade': {k: blanks[k] for k in fields},
+            'proxy_count_gate_cells': sum(row['count_gate_pass'] for row in coverage),
+            'exact_date_gate_groups': sum(x['count_gate_pass'] for row in coverage for x in row['exact_dates']),
+            'coverage': coverage}
+
+
+def screened_strike(r):
+    strike = number(value(r, 'strike_price'))
+    if (strike is not None and value(r, 'strike_price_notation') == '3'
+            and Decimal('-0.10') <= strike <= Decimal('0.30')):
+        # Absolute strike precision to 0.01bp (1e-6 rate), without moneyness inference.
+        return strike.quantize(Decimal('0.000001'))
+    return None
+
+
+def screened_dates(r, day):
+    exercise, expiry, maturity = (parse_date(value(r, k)) for k in
+                                  ('first_exercise_date', 'expiration_date', 'maturity_date_of_the_underlier'))
+    if exercise and maturity and exercise == expiry and day < exercise < maturity:
+        return exercise, maturity
+    return None
+
+
+def audit(records, selected_days):
+    ids, linked = lifecycle_index(records)
     counts, missing, products = Counter(), Counter(), Counter()
     cells = defaultdict(list)
     for r in records:
@@ -171,8 +297,7 @@ def audit(records, selected_days):
                 missing[k] += 1
         def reject(reason):
             counts[reason] += 1
-        ident = value(r, 'dissemination_identifier')
-        if not ident or ids[ident] != 1 or ident in linked or value(r, 'original_dissemination_identifier') not in ('', '0'):
+        if not standalone_id(r, ids, linked):
             reject('ambiguous_or_linked_lifecycle'); continue
         if upper(r, 'action_type') != 'NEWT' or upper(r, 'event_type') != 'TRAD':
             reject('not_new_trade'); continue
@@ -200,14 +325,16 @@ def audit(records, selected_days):
         notional_raw = value(r, 'notional_amount_leg_1')
         if '+' in notional_raw or flag(value(r, 'notional_amount_leg_1_capped')) is True:
             reject('capped_notional'); continue
-        n, premium, strike = (number(value(r,k)) for k in ('notional_amount_leg_1','option_premium_amount','strike_price'))
+        n, premium = (number(value(r,k)) for k in ('notional_amount_leg_1','option_premium_amount'))
         if n is None or n <= 0 or premium is None or premium <= 0 or upper(r, 'option_premium_currency') != 'USD':
             reject('invalid_usd_notional_or_premium'); continue
-        if strike is None or value(r, 'strike_price_notation') != '3' or not Decimal('-0.10') <= strike <= Decimal('0.30'):
+        strike = screened_strike(r)
+        if strike is None:
             reject('strike_units_or_range_unconfirmed'); continue
-        exercise, expiry, maturity = (parse_date(value(r, k)) for k in ('first_exercise_date','expiration_date','maturity_date_of_the_underlier'))
-        if None in (exercise, expiry, maturity) or exercise != expiry or not day < exercise < maturity:
+        dates = screened_dates(r, day)
+        if dates is None:
             reject('invalid_or_ambiguous_dates'); continue
+        exercise, maturity = dates
         counts['screen_candidates'] += 1
         e = bucket((exercise-day).days, EXPIRIES, 14)
         tail = bucket((maturity-exercise).days, TAILS, 30)
@@ -215,18 +342,14 @@ def audit(records, selected_days):
             counts['screen_candidates_outside_target_buckets'] += 1
             continue
         counts['target_bucket_candidates'] += 1
-        # Keep absolute strike precision to 0.01bp (1e-6 rate). Not moneyness.
-        cells[(day.isoformat(),e,tail)].append(strike.quantize(Decimal('0.000001')))
+        cells[(day.isoformat(),e,tail)].append(strike)
     coverage = []
     for day in sorted(selected_days):
         for e in EXPIRIES:
             for tail in TAILS:
                 values = cells[(day.isoformat(), e, tail)]
-                distinct = len(set(values))
                 coverage.append({'execution_date_utc': day.isoformat(), 'expiry': e, 'tail': tail,
-                                 'candidate_messages': len(values), 'distinct_absolute_strikes': distinct,
-                                 'strike_span_bp': float((max(values)-min(values))*10000) if values else None,
-                                 'count_gate_pass': len(values)>=8 and distinct>=5})
+                                 **strike_stats(values)})
     return dict(counts), {k: missing[k] for k in REQUIRED}, dict(products.most_common(30)), coverage
 
 
@@ -290,6 +413,7 @@ def main():
             counts, missing, products, coverage = audit(records, selected)
             result.update(status='screen_complete', counts=counts, blank_fields_in_identified_swaption_messages=missing,
                           product_names=products, unmapped_option_like_product_groups=unmapped_product_groups(records, selected),
+                          ois_proxy=ois_diagnostics(records, selected),
                           count_gate_cells=sum(r['count_gate_pass'] for r in coverage),
                           reason='Count screen only; coverage, product mapping, lifecycle, units and curve checks remain.')
             write_csv(coverage_path, coverage)
