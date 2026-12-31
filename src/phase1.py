@@ -16,6 +16,7 @@ from acquire import ROOT, DEFAULT_START, DEFAULT_END, days, sha256
 from audit import (REQUIRED, DESCRIPTORS, EXPIRIES, TAILS, bucket, flag, number, value, upper,
                    describes, execution_date, report_date_from_name, rows, screened_dates,
                    screened_strike, strike_stats, write_csv)
+from coverage_bounds import compare_support
 from lifecycle import initial_executions
 from upi import FIELDS, candidate_label, load_crosswalk, lookup_queue, product_attributes
 
@@ -52,7 +53,9 @@ def economic_screen(r, day):
 
 def reassess(records, selected_days, mapping):
     queue = lookup_queue(records, selected_days, mapping)
-    snapshots, lifecycle = initial_executions(records)
+    extra = []
+    snapshots, lifecycle = initial_executions(records, link_only=extra)
+    bounds = compare_support(records, snapshots, extra, selected_days, economic_screen, queue, mapping)
     counts, cells = Counter(), defaultdict(list)
     for r in snapshots:
         day = execution_date(value(r, 'execution_timestamp'))
@@ -88,7 +91,7 @@ def reassess(records, selected_days, mapping):
     coverage = [dict(zip(labels, key), **strike_stats(strikes))
                 for key, strikes in sorted(cells.items())]
     return {'counts': dict(counts), 'lifecycle_all_rates_messages': lifecycle,
-            'lookup_queue': queue, 'exact_group_count': len(coverage),
+            'lookup_queue': queue, 'unverified_support': bounds, 'exact_group_count': len(coverage),
             'exact_count_gate_groups': sum(row['count_gate_pass'] for row in coverage),
             'occupied_broad_cells': len({(row['execution_date_utc'],row['expiry_bucket'],row['tail_bucket']) for row in coverage}),
             'coverage': coverage, 'pricing_ready': False,
@@ -112,7 +115,8 @@ def main():
         p.error('Report window must include the execution window')
     a.out.mkdir(parents=True, exist_ok=True)
     report = a.out/'phase1.json'
-    for path in (report, a.out/'upi_lookup_queue.csv', a.out/'exact_contract_coverage.csv'):
+    for path in (report, a.out/'upi_lookup_queue.csv', a.out/'upi_priority.csv',
+                 a.out/'exact_contract_coverage.csv'):
         path.unlink(missing_ok=True)
     # A blank review template is safe; never replace a completed crosswalk.
     if not a.mapping.exists():
@@ -150,6 +154,7 @@ def main():
                       execution_window=[a.start,a.end], reviewed_mapping_rows=len(mapping),
                       mapping_sha256=sha256(a.mapping))
         write_csv(a.out/'upi_lookup_queue.csv', result['lookup_queue'])
+        write_csv(a.out/'upi_priority.csv', result['unverified_support']['priority'])
         write_csv(a.out/'exact_contract_coverage.csv', result['coverage'])
     except (ValueError, OSError, ImportError, csv.Error) as error:
         result.update(reason=str(error))

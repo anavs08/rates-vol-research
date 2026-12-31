@@ -25,12 +25,14 @@ def timestamp(x):
         return None
 
 
-def initial_executions(records):
+def initial_executions(records, *, link_only=None):
     """Return candidate original/corrected snapshots and aggregate diagnostics.
 
     Examine all messages before filtering by execution date or product. Direct
     original-ID links only; malformed/indirect links taint the whole component.
     Corrected economics are retrospective (not known at original execution).
+    An optional list receives *additional* order-insensitive hypotheses for
+    stress testing missing timestamps. They never enter the strict result.
     """
     by_id, graph = defaultdict(list), defaultdict(set)
     invalid = set()
@@ -100,6 +102,15 @@ def initial_executions(records):
         if (None in times or len(set(times)) != len(times)
                 or any(t <= times[0] for t in times[1:])):
             counts['ambiguous_dissemination_order'] += 1
+            # D2 identifies the original, but cannot order sibling corrections.
+            # Never relax partially supplied, malformed or inconsistent times.
+            if link_only is not None and not any(value(r, 'dissemination_timestamp') for r in events):
+                if actions == {'TERM'}:
+                    link_only.append(root)
+                elif actions == {'CORR'} and len(rest) == 1:
+                    candidate = corrected_snapshot(root, rest)
+                    if candidate is not None:
+                        link_only.append(candidate)
             continue
         ordered = [r for _, r in sorted(zip(times[1:], rest), key=lambda pair: pair[0])]
         corrections = [r for r in ordered if upper(r, 'action_type') == 'CORR']
@@ -112,16 +123,23 @@ def initial_executions(records):
             counts['original_later_terminated'] += 1
             snapshots.append(root)
             continue
-        original_time = timestamp(value(root, 'execution_timestamp'))
-        if (original_time is None or any(
-                timestamp(value(r, 'execution_timestamp')) != original_time
-                or value(r, 'event_type')
-                or any(not value(r, k) for k in CORRECTION_FIELDS) for r in corrections)):
+        latest = corrected_snapshot(root, corrections)
+        if latest is None:
             counts['incomplete_or_conflicting_correction'] += 1
             continue
-        # Do not patch blanks from old economics. A complete snapshot is required.
-        latest = dict(corrections[-1])
-        latest['original_execution_message_id'] = root_id
         counts['corrected_initial_execution'] += 1
         snapshots.append(latest)
     return snapshots, dict(counts)
+
+
+def corrected_snapshot(root, corrections):
+    """Use the last complete snapshot only, never fill holes from the root."""
+    original_time = timestamp(value(root, 'execution_timestamp'))
+    if original_time is None or any(
+            timestamp(value(r, 'execution_timestamp')) != original_time
+            or value(r, 'event_type')
+            or any(not value(r, k) for k in CORRECTION_FIELDS) for r in corrections):
+        return None
+    latest = dict(corrections[-1])
+    latest['original_execution_message_id'] = value(root, 'dissemination_identifier')
+    return latest
