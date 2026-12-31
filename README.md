@@ -1,14 +1,14 @@
-# USD Swaption Volatility Reconstruction
+# USD Rates Volatility Research
 
-**Phase 0 — empirical feasibility before SABR calibration.**
+**OTC feasibility diagnostics and synthetic normal-model pricing research.**
 
 Research question: can sparse, asynchronous public USD SOFR swaption transactions support a reliable estimate of normal-volatility smiles, rather than a dealer-quality cube or an executable trading signal?
 
-## Status (2026-12-28)
+## Status
 
-- Public data sources and archive naming identified; archive downloads failed in the local research environment.
-- Actual raw-data audit: **blocked**, zero reports retrieved; usable trade counts remain unknown.
-- Initial acquisition and screening utilities and synthetic tests are prepared. No empirical implied-volatility inversion, SABR calibration or trading result is claimed.
+- A five-report local OTC diagnostic was completed; comparable strike coverage did not support empirical smile calibration. No verified full OTC cube or historical trading result is claimed.
+- Source rights and historical access are not established for listed options. Website-visible data must not be assumed licensed for software research.
+- A separate synthetic numerical benchmark implements European Bachelier pricing, an additive American futures-option tree, and fixed-beta-zero normal SABR fitting. None of these tests uses exchange data.
 - Four review roles are defined in [AGENTS.md](AGENTS.md). Detailed learning notes and working results are kept privately, outside the public repository.
 
 ## Reproduce
@@ -16,6 +16,7 @@ Research question: can sparse, asynchronous public USD SOFR swaption transaction
 Python 3.10+; standard library for CSV/ZIP screening, optional PyArrow for Parquet.
 
 ```bash
+python -m pip install -r requirements-quant.txt
 python -m unittest discover -s tests -v
 python src/acquire.py --source dtcc --dry-run
 ```
@@ -58,3 +59,13 @@ This creates an ignored, blank review template at private/upi_review.csv and an 
 Rerun the command after completing the local review template. Include later dated reports with --reports-through to examine subsequently disseminated lifecycle events. The diagnostic separates original trades, conservative retrospective correction snapshots and quarantined histories; it is not a live position ledger. See [CFTC Technical Specification v3.2, Appendix A and lifecycle examples](https://www.cftc.gov/media/8261/Part43_45TechnicalSpecification03012023CLEAN/download).
 
 The exact-contract screen groups by UTC execution day, exact exercise and underlying maturity, reviewed option and underlying UPI and option type. These groups are only candidates for further convention review; no curve, forward, premium timing, same-schedule or calibration validation is implied. Do not publish mapping records, raw data or private outputs. The current implementation is a small-sample in-memory diagnostic, not a validated 60-session ingestion system.
+
+## Numerical benchmarks (synthetic only)
+
+```bash
+python -m pip install -r requirements-quant.txt
+python -m unittest discover -s tests -v
+python src/synthetic_smile.py
+```
+
+The synthetic study compares five narrow strikes, five wider strikes and eleven wider strikes under seeded normal-vol quote perturbations. The normal SABR fit is an asymptotic European smile approximation, not a calibration to American option prices. Lattice pricing is a constant-normal-volatility benchmark for a premium-paid futures option; it does not implement American SABR exercise. All rates/vols in the pricing API are decimal units. Outputs are synthetic research diagnostics; no trading claims.
