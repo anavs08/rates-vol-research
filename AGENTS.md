@@ -2,7 +2,7 @@
 
 ## Objective
 
-Build a reproducible USD SOFR swaption volatility reconstruction and SABR research project using freely accessible data, subject to source terms. Prioritize desk relevance and transparent uncertainty over decorative surfaces or academic complexity. The initial scope is conditional on raw transaction coverage.
+Build reproducible USD rates volatility pricing, realized-vol forecasting, calibration and risk research using free or low-cost authorized data, subject to source terms. No paid request without explicit user approval; avoid recurring costs. Prioritize desk relevance and transparent uncertainty over decorative surfaces or academic complexity. The initial scope is conditional on raw transaction coverage.
 
 ## Review roles
 
@@ -25,4 +25,4 @@ Before major implementation decisions, record independent assessments, disagreem
 - Do not claim implied-volatility reconstruction before validating premiums, settlement, units, dates, forward rates and annuities against real records. Do not fit a smile that fails the coverage gate or claim executable relative value from transaction residuals alone.
 - Prefer simple baselines, tested numerical methods, explicit units, and clear separation of data, pricing, calibration and risk code.
 - Run python -m unittest discover -s tests -v before committing. CI must not require market-data credentials or paid access.
-- Current gate: raw DTCC data acquisition and validation remain blocked; SABR and empirical pricing are not yet implemented.
+- Current gate: OTC smile feasibility was rejected for the tested sample. Synthetic pricing, calibration and realized-volatility estimators are implemented; authorized futures OHLC and option data and empirical validation remain outstanding.

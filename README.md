@@ -1,6 +1,6 @@
 # USD Rates Volatility Research
 
-**OTC feasibility diagnostics and synthetic normal-model pricing research.**
+**OTC feasibility diagnostics, normal-rate pricing and volatility forecast research.**
 
 Research question: can sparse, asynchronous public USD SOFR swaption transactions support a reliable estimate of normal-volatility smiles, rather than a dealer-quality cube or an executable trading signal?
 
@@ -69,3 +69,19 @@ python src/synthetic_smile.py
 ```
 
 The synthetic study compares five narrow strikes, five wider strikes and eleven wider strikes under seeded normal-vol quote perturbations. The normal SABR fit is an asymptotic European smile approximation, not a calibration to American option prices. Lattice pricing is a constant-normal-volatility benchmark for a premium-paid futures option; it does not implement American SABR exercise. All rates/vols in the pricing API are decimal units. Outputs are synthetic research diagnostics; no trading claims.
+
+## Realized normal volatility and forecast benchmarks
+
+The estimator library uses absolute implied-rate changes in basis points rather than log returns of the IMM index. It includes close-to-close sample variance, mean squared changes, Parkinson, Garman–Klass, Rogers–Satchell, Yang–Zhang, gap-adjusted Garman–Klass, sampled intraday realized variance and EWMA forecasts. The seeded additive-process simulation tests finite-sample accuracy under gaps and drift; it is not market evidence.
+
+```bash
+python src/synthetic_realized_vol.py
+```
+
+For authorized local OHLC data, provide a CSV with `contract,session_date,open,high,low,close` (unadjusted outright contract, IMM points), and an independently verified calendar CSV with `contract,session_date` covering each complete sample. Do not use a continuous rolled contract or a calendar inferred from potentially missing bars. Trade closes and settlements are distinct. The local runner rejects missing/extra sessions and duplicate contract/session rows; it does not verify vendor provenance, liquidity or that user-supplied IDs are individual contracts.
+
+```bash
+python src/run_realized_vol.py --bars private/futures_ohlc.csv --calendar private/sessions.csv --lookback 20 --horizon 5 --confirm-permitted-use
+```
+
+Default output is ignored under `outputs/local/`. Forecasts use trailing sessions and are evaluated on subsequent mean squared rate changes, with nonoverlapping target horizons by default. MSE and QLIKE are reported per contract, not treated as independent evidence across contracts. No licensed data, private notes or derived market results are published. Actual market forecasting, option/underlying alignment and hedged P&L remain outstanding. Budget target is zero recurring expenditure; no paid request without explicit approval.
